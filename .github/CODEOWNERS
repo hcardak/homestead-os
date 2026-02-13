@@ -1,0 +1,5 @@
+# CODEOWNERS file for Homestead
+# These users will be automatically requested for review on PRs
+
+# Default owners for everything in the repo
+* @hcardak @dantreiman

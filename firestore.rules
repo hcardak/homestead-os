@@ -1,0 +1,358 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ============================================
+    // Helper Functions
+    // ============================================
+
+    // Check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Get the current user's ID
+    function userId() {
+      return request.auth.uid;
+    }
+
+    // Check if user is the document owner
+    function isOwner(ownerId) {
+      return isAuthenticated() && userId() == ownerId;
+    }
+
+    // Check if user has system admin role (from custom claims)
+    function isSystemAdmin() {
+      return isAuthenticated() && request.auth.token.admin == true;
+    }
+
+    // Validate timestamp is server timestamp
+    function isValidTimestamp(field) {
+      return request.resource.data[field] == request.time;
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Check if field is unchanged
+    function fieldUnchanged(field) {
+      return request.resource.data[field] == resource.data[field];
+    }
+
+    // Get household document
+    function getHousehold(householdId) {
+      return get(/databases/$(database)/documents/households/$(householdId)).data;
+    }
+
+    // Check if user is a member of household
+    function isHouseholdMember(householdId) {
+      return isAuthenticated() &&
+        userId() in getHousehold(householdId).memberIds;
+    }
+
+    // Check if user has specific role in household
+    function hasHouseholdRole(householdId, roles) {
+      let household = getHousehold(householdId);
+      return isAuthenticated() &&
+        userId() in household.memberIds &&
+        household.members[userId()].role in roles;
+    }
+
+    // Check if user is household owner
+    function isHouseholdOwner(householdId) {
+      return hasHouseholdRole(householdId, ['owner']);
+    }
+
+    // Check if user is household admin or owner
+    function isHouseholdAdmin(householdId) {
+      return hasHouseholdRole(householdId, ['owner', 'admin']);
+    }
+
+    // Check if user can write to household (member or above)
+    function canWriteToHousehold(householdId) {
+      return hasHouseholdRole(householdId, ['owner', 'admin', 'member']);
+    }
+
+    // ============================================
+    // Users Collection
+    // Path: /users/{userId}
+    // ============================================
+    match /users/{uid} {
+      // Users can read their own profile
+      // Other authenticated users can read basic info for household features
+      allow read: if isOwner(uid) || isSystemAdmin() || isAuthenticated();
+
+      // Users can create their own profile
+      allow create: if isOwner(uid)
+        && hasRequiredFields(['email', 'displayName', 'createdAt', 'updatedAt'])
+        && isValidTimestamp('createdAt');
+
+      // Users can update their own profile
+      // Cannot change: email (managed by auth)
+      allow update: if isOwner(uid)
+        && fieldUnchanged('email')
+        && isValidTimestamp('updatedAt');
+
+      // Only system admins can delete users
+      allow delete: if isSystemAdmin();
+
+      // User's private settings subcollection
+      match /settings/{settingId} {
+        allow read, write: if isOwner(uid);
+      }
+
+      // User's notifications subcollection
+      match /notifications/{notificationId} {
+        allow read: if isOwner(uid);
+        allow create: if isAuthenticated();
+        allow update, delete: if isOwner(uid);
+      }
+    }
+
+    // ============================================
+    // Households Collection
+    // Path: /households/{householdId}
+    // ============================================
+    match /households/{householdId} {
+      // Members can read household data
+      allow read: if isHouseholdMember(householdId) || isSystemAdmin();
+
+      // Authenticated users can create households
+      allow create: if isAuthenticated()
+        && hasRequiredFields(['name', 'ownerId', 'memberIds', 'members', 'createdAt', 'updatedAt'])
+        && request.resource.data.ownerId == userId()
+        && userId() in request.resource.data.memberIds
+        && isValidTimestamp('createdAt');
+
+      // Owner and admins can update household
+      // Cannot change: ownerId (requires ownership transfer via Cloud Function)
+      allow update: if isHouseholdAdmin(householdId)
+        && (fieldUnchanged('ownerId') || isHouseholdOwner(householdId))
+        && isValidTimestamp('updatedAt');
+
+      // Only owner can delete household
+      allow delete: if isHouseholdOwner(householdId);
+
+      // ----------------------------------------
+      // Tasks Subcollection
+      // Path: /households/{householdId}/tasks/{taskId}
+      // ----------------------------------------
+      match /tasks/{taskId} {
+        // Members can read tasks
+        allow read: if isHouseholdMember(householdId);
+
+        // Members can create tasks
+        allow create: if canWriteToHousehold(householdId)
+          && hasRequiredFields(['householdId', 'title', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+          && request.resource.data.householdId == householdId
+          && request.resource.data.createdBy == userId()
+          && isValidTimestamp('createdAt');
+
+        // Members can update tasks
+        // Guests can only update tasks assigned to them
+        allow update: if (canWriteToHousehold(householdId) ||
+          (isHouseholdMember(householdId) && resource.data.assigneeId == userId()))
+          && fieldUnchanged('householdId')
+          && fieldUnchanged('createdBy')
+          && isValidTimestamp('updatedAt');
+
+        // Creator, assignee, and admins can delete
+        allow delete: if isHouseholdAdmin(householdId) ||
+          resource.data.createdBy == userId() ||
+          resource.data.assigneeId == userId();
+
+        // Comments on tasks
+        match /comments/{commentId} {
+          allow read: if isHouseholdMember(householdId);
+          allow create: if isHouseholdMember(householdId)
+            && request.resource.data.userId == userId();
+          allow update: if resource.data.userId == userId();
+          allow delete: if resource.data.userId == userId() || isHouseholdAdmin(householdId);
+        }
+      }
+
+      // ----------------------------------------
+      // Documents Subcollection
+      // Path: /households/{householdId}/documents/{documentId}
+      // ----------------------------------------
+      match /documents/{documentId} {
+        // Members can read documents
+        allow read: if isHouseholdMember(householdId);
+
+        // Members can create documents
+        allow create: if canWriteToHousehold(householdId)
+          && hasRequiredFields(['householdId', 'title', 'fileName', 'uploadedBy', 'createdAt', 'updatedAt'])
+          && request.resource.data.householdId == householdId
+          && request.resource.data.uploadedBy == userId()
+          && isValidTimestamp('createdAt');
+
+        // Members can update documents
+        allow update: if canWriteToHousehold(householdId)
+          && fieldUnchanged('householdId')
+          && fieldUnchanged('uploadedBy')
+          && isValidTimestamp('updatedAt');
+
+        // Uploader and admins can delete
+        allow delete: if isHouseholdAdmin(householdId) ||
+          resource.data.uploadedBy == userId();
+      }
+
+      // ----------------------------------------
+      // Maintenance Subcollection
+      // Path: /households/{householdId}/maintenance/{maintenanceId}
+      // ----------------------------------------
+      match /maintenance/{maintenanceId} {
+        // Members can read maintenance items
+        allow read: if isHouseholdMember(householdId);
+
+        // Members can create maintenance items
+        allow create: if canWriteToHousehold(householdId)
+          && hasRequiredFields(['householdId', 'title', 'type', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+          && request.resource.data.householdId == householdId
+          && request.resource.data.createdBy == userId()
+          && isValidTimestamp('createdAt');
+
+        // Members can update maintenance items
+        allow update: if canWriteToHousehold(householdId)
+          && fieldUnchanged('householdId')
+          && fieldUnchanged('createdBy')
+          && isValidTimestamp('updatedAt');
+
+        // Creator and admins can delete
+        allow delete: if isHouseholdAdmin(householdId) ||
+          resource.data.createdBy == userId();
+      }
+
+      // ----------------------------------------
+      // Events Subcollection
+      // Path: /households/{householdId}/events/{eventId}
+      // ----------------------------------------
+      match /events/{eventId} {
+        // Members can read non-private events
+        // Creator can always read their events
+        allow read: if isHouseholdMember(householdId) &&
+          (!resource.data.isPrivate || resource.data.createdBy == userId() || isHouseholdAdmin(householdId));
+
+        // Members can create events
+        allow create: if canWriteToHousehold(householdId)
+          && hasRequiredFields(['householdId', 'title', 'startDate', 'endDate', 'createdBy', 'createdAt', 'updatedAt'])
+          && request.resource.data.householdId == householdId
+          && request.resource.data.createdBy == userId()
+          && isValidTimestamp('createdAt');
+
+        // Creator and admins can update
+        allow update: if (resource.data.createdBy == userId() || isHouseholdAdmin(householdId))
+          && fieldUnchanged('householdId')
+          && fieldUnchanged('createdBy')
+          && isValidTimestamp('updatedAt');
+
+        // Creator and admins can delete
+        allow delete: if isHouseholdAdmin(householdId) ||
+          resource.data.createdBy == userId();
+      }
+
+      // ----------------------------------------
+      // Invitations Subcollection
+      // Path: /households/{householdId}/invitations/{invitationId}
+      // ----------------------------------------
+      match /invitations/{invitationId} {
+        // Admins can read all invitations
+        // Invitee can read their invitation
+        allow read: if isHouseholdAdmin(householdId) ||
+          (isAuthenticated() && resource.data.email == request.auth.token.email);
+
+        // Admins can create invitations
+        allow create: if isHouseholdAdmin(householdId)
+          && hasRequiredFields(['householdId', 'email', 'role', 'invitedBy', 'status', 'expiresAt', 'createdAt'])
+          && request.resource.data.householdId == householdId
+          && request.resource.data.invitedBy == userId()
+          && request.resource.data.status == 'pending';
+
+        // Invitee can update status (accept/decline)
+        // Admins can update/cancel
+        allow update: if isHouseholdAdmin(householdId) ||
+          (isAuthenticated() &&
+           resource.data.email == request.auth.token.email &&
+           request.resource.data.status in ['accepted', 'declined']);
+
+        // Admins can delete invitations
+        allow delete: if isHouseholdAdmin(householdId);
+      }
+
+      // ----------------------------------------
+      // Activity Log Subcollection
+      // Path: /households/{householdId}/activity/{activityId}
+      // ----------------------------------------
+      match /activity/{activityId} {
+        // Members can read activity
+        allow read: if isHouseholdMember(householdId);
+
+        // Only Cloud Functions should write activity logs
+        allow write: if false;
+      }
+
+      // ----------------------------------------
+      // Audit Log Subcollection
+      // Path: /households/{householdId}/audit_logs/{logId}
+      // ----------------------------------------
+      match /audit_logs/{logId} {
+        // Only admins can read audit logs
+        allow read: if isHouseholdAdmin(householdId);
+
+        // Members can create audit logs (client-side logging)
+        // For critical operations, prefer Cloud Functions
+        allow create: if isHouseholdMember(householdId)
+          && hasRequiredFields(['householdId', 'userId', 'action', 'resourceType', 'resourceId', 'severity', 'timestamp'])
+          && request.resource.data.householdId == householdId
+          && request.resource.data.userId == userId();
+
+        // Audit logs are immutable
+        allow update, delete: if false;
+      }
+    }
+
+    // ============================================
+    // Global Invitations (for email lookup)
+    // Path: /invitations/{invitationId}
+    // ============================================
+    match /invitations/{invitationId} {
+      // Users can read invitations sent to their email
+      allow read: if isAuthenticated() &&
+        resource.data.email == request.auth.token.email;
+
+      // Only Cloud Functions manage these
+      allow write: if false;
+    }
+
+    // ============================================
+    // System Config (read-only for clients)
+    // Path: /config/{configId}
+    // ============================================
+    match /config/{configId} {
+      allow read: if true;
+      allow write: if isSystemAdmin();
+    }
+
+    // ============================================
+    // Admin-only Collections
+    // ============================================
+    match /admin/{document=**} {
+      allow read, write: if isSystemAdmin();
+    }
+
+    match /analytics/{document=**} {
+      allow read: if isSystemAdmin();
+      allow write: if false;
+    }
+
+    // ============================================
+    // Deny all other access
+    // ============================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

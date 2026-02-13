@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 750 1334" width="750" height="1334">
+  <rect width="750" height="1334" fill="#faf8f5"/>
+  <!-- Status bar -->
+  <rect x="0" y="0" width="750" height="88" fill="#1a1a1a"/>
+  <text x="375" y="56" text-anchor="middle" fill="#faf8f5" font-family="Georgia, serif" font-size="36" font-weight="bold">Homestead</text>
+  <!-- Welcome section -->
+  <text x="48" y="160" fill="#1a1a1a" font-family="Georgia, serif" font-size="48" font-weight="bold">Welcome back</text>
+  <text x="48" y="210" fill="#5d5d5d" font-family="system-ui" font-size="28">Your household at a glance</text>
+  <!-- Task card -->
+  <rect x="32" y="260" width="686" height="200" rx="16" fill="#fff" stroke="#e8e4dc" stroke-width="2"/>
+  <text x="64" y="320" fill="#1a1a1a" font-family="system-ui" font-size="32" font-weight="600">Tasks</text>
+  <text x="64" y="400" fill="#3d3d3d" font-family="system-ui" font-size="72" font-weight="bold">12</text>
+  <text x="64" y="440" fill="#888888" font-family="system-ui" font-size="24">pending tasks</text>
+  <!-- Events card -->
+  <rect x="32" y="484" width="686" height="200" rx="16" fill="#fff" stroke="#e8e4dc" stroke-width="2"/>
+  <text x="64" y="544" fill="#1a1a1a" font-family="system-ui" font-size="32" font-weight="600">Events</text>
+  <text x="64" y="624" fill="#3d3d3d" font-family="system-ui" font-size="72" font-weight="bold">3</text>
+  <text x="64" y="664" fill="#888888" font-family="system-ui" font-size="24">this week</text>
+  <!-- Documents card -->
+  <rect x="32" y="708" width="686" height="200" rx="16" fill="#fff" stroke="#e8e4dc" stroke-width="2"/>
+  <text x="64" y="768" fill="#1a1a1a" font-family="system-ui" font-size="32" font-weight="600">Documents</text>
+  <text x="64" y="848" fill="#3d3d3d" font-family="system-ui" font-size="72" font-weight="bold">24</text>
+  <text x="64" y="888" fill="#888888" font-family="system-ui" font-size="24">stored files</text>
+  <!-- Bottom nav -->
+  <rect x="0" y="1234" width="750" height="100" fill="#fff" stroke="#e8e4dc" stroke-width="1"/>
+  <text x="125" y="1294" text-anchor="middle" fill="#1a1a1a" font-family="system-ui" font-size="24">Home</text>
+  <text x="312" y="1294" text-anchor="middle" fill="#888888" font-family="system-ui" font-size="24">Tasks</text>
+  <text x="500" y="1294" text-anchor="middle" fill="#888888" font-family="system-ui" font-size="24">Calendar</text>
+  <text x="687" y="1294" text-anchor="middle" fill="#888888" font-family="system-ui" font-size="24">More</text>
+</svg>

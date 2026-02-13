@@ -1,0 +1,138 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // ============================================
+    // Helper Functions
+    // ============================================
+
+    // Check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if user owns the file (by path)
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Check if user is admin
+    function isAdmin() {
+      return isAuthenticated() && request.auth.token.admin == true;
+    }
+
+    // Validate file size (in bytes)
+    function isValidSize(maxSize) {
+      return request.resource.size <= maxSize;
+    }
+
+    // Validate file type
+    function isValidType(allowedTypes) {
+      return request.resource.contentType.matches(allowedTypes);
+    }
+
+    // Validate image type
+    function isImage() {
+      return request.resource.contentType.matches('image/.*');
+    }
+
+    // Validate video type
+    function isVideo() {
+      return request.resource.contentType.matches('video/.*');
+    }
+
+    // Validate document type
+    function isDocument() {
+      return request.resource.contentType.matches('application/pdf')
+        || request.resource.contentType.matches('application/msword')
+        || request.resource.contentType.matches('application/vnd.openxmlformats.*');
+    }
+
+    // ============================================
+    // User Files - /users/{userId}/**
+    // ============================================
+    match /users/{userId}/{allPaths=**} {
+      // Users can read their own files
+      // Admins can read any user's files
+      allow read: if isOwner(userId) || isAdmin();
+
+      // Users can upload to their own folder
+      // Max 10MB, images/documents only
+      allow create: if isOwner(userId)
+        && isValidSize(10 * 1024 * 1024)
+        && (isImage() || isDocument());
+
+      // Users can update/delete their own files
+      allow update, delete: if isOwner(userId) || isAdmin();
+    }
+
+    // ============================================
+    // Profile Pictures - /profiles/{userId}
+    // ============================================
+    match /profiles/{userId} {
+      // Anyone can view profile pictures
+      allow read: if true;
+
+      // Users can upload their own profile picture
+      // Max 5MB, images only
+      allow create, update: if isOwner(userId)
+        && isValidSize(5 * 1024 * 1024)
+        && isImage();
+
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
+    // ============================================
+    // Public Files - /public/**
+    // ============================================
+    match /public/{allPaths=**} {
+      // Anyone can read public files
+      allow read: if true;
+
+      // Only admins can write to public folder
+      allow write: if isAdmin();
+    }
+
+    // ============================================
+    // Team Files - /teams/{teamId}/**
+    // ============================================
+    match /teams/{teamId}/{allPaths=**} {
+      // Team access is validated via custom claims or Firestore lookup
+      // For simplicity, using custom claims here
+      allow read: if isAuthenticated()
+        && (teamId in request.auth.token.teams || isAdmin());
+
+      allow create: if isAuthenticated()
+        && (teamId in request.auth.token.teams || isAdmin())
+        && isValidSize(50 * 1024 * 1024); // 50MB for team files
+
+      allow update, delete: if isAuthenticated()
+        && (teamId in request.auth.token.teams || isAdmin());
+    }
+
+    // ============================================
+    // Temporary Uploads - /temp/{userId}/**
+    // ============================================
+    match /temp/{userId}/{allPaths=**} {
+      // Users can read/write to their temp folder
+      // These should be cleaned up by a Cloud Function
+      allow read, write: if isOwner(userId)
+        && isValidSize(50 * 1024 * 1024);
+    }
+
+    // ============================================
+    // Admin Files - /admin/**
+    // ============================================
+    match /admin/{allPaths=**} {
+      allow read, write: if isAdmin();
+    }
+
+    // ============================================
+    // Deny all other access by default
+    // ============================================
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
